@@ -1,0 +1,40 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isAdmin() {
+      return isAuthenticated() &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.isAdmin == true;
+    }
+
+    // Spots: authenticated users can read, only admins can write
+    match /spots/{spotId} {
+      allow read: if isAuthenticated();
+      allow create, update, delete: if isAdmin();
+    }
+
+    // Stamps: users can read/write only their own stamps
+    match /stamps/{userId}/collected/{stampId} {
+      allow read, write: if isAuthenticated() && request.auth.uid == userId;
+    }
+
+    // Users: users can read their own doc (admins can read any).
+    // Critically: users cannot escalate their own isAdmin field.
+    // Admin status must be granted manually via the Firebase Console.
+    match /users/{userId} {
+      allow read: if isAuthenticated() && (request.auth.uid == userId || isAdmin());
+
+      // Self can create their own doc, but only with isAdmin: false
+      allow create: if isAuthenticated() && request.auth.uid == userId
+        && request.resource.data.isAdmin == false;
+
+      // Self can update profile fields, but isAdmin must remain unchanged
+      allow update: if isAuthenticated() && request.auth.uid == userId
+        && request.resource.data.isAdmin == resource.data.isAdmin;
+    }
+  }
+}
